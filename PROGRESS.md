@@ -37,7 +37,9 @@ was being measured, and the order above is the revised one.
 
 - **One GPU.** Phase 10 will follow the plan's single-GPU fallback (2-process CPU/gloo tests; the
   2×H100 benchmark stays a marked TODO).
-- **No Modal credentials.** The Modal apps (Phase 12) are written but were never run or deployed.
+- **No Modal credentials on the build machine.** `deploy/modal_app.py` has since been
+  deployed from another machine (2026-11-23) and serves the public demo linked in the
+  README; `bench/modal_bench.py` has still never been run.
 
 ## Open TODOs
 

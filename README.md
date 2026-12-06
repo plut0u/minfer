@@ -17,6 +17,9 @@ a wrapper around another serving engine.
 
 > Phase-by-phase status with each acceptance result: [PROGRESS.md](PROGRESS.md).
 > Every design decision, bug, root cause and measurement: [DESIGN.md](DESIGN.md).
+> **Try it:** [live demo](https://visshbala12--minfer-demo.us-east.modal.run) — minfer
+> serving Qwen2.5-7B-Instruct on Modal ([details](#live-demo); the first request
+> cold-starts a GPU and takes ~40 s).
 
 ## Headline result
 
@@ -1067,9 +1070,10 @@ one model on one GPU.
   The implementation is verified with two CPU processes exchanging all-reduces over gloo
   (outputs identical to a single process, KV memory per rank halved); the NCCL path and any
   scaling number for Qwen2.5-14B on 2×H100 do not exist.
-- **Modal.** `bench/modal_bench.py` and `deploy/modal_app.py` are written against the
-  pinned Modal SDK and import cleanly, but were never run: no credentials. There is no
-  hosted endpoint.
+- **`bench/modal_bench.py` has never been run** (the benchmark reproduction on a fresh
+  Modal H100). `deploy/modal_app.py` *is* deployed — see [Live demo](#live-demo) — but the
+  demo runs Qwen2.5-7B on an L40S for cost reasons and says nothing about the H100
+  benchmark numbers.
 - **Reproduction on a second machine was not performed.** A fresh clone on the *same*
   machine, with empty caches and re-downloaded weights, was: see
   [Reproduction check](#reproduction-check).
@@ -1187,9 +1191,44 @@ and the host tier act on: `"session_id": "..."`, and optionally `"session_tools"
 (the tools the client is about to run) or `"session_final": true`. Without the last two
 the server reads the tool calls off its own response.
 
-`modal deploy deploy/modal_app.py` puts the same server behind a scale-to-zero endpoint on
-an H100 (written, not deployed: no Modal credentials on the development machine, so there
-is no public endpoint to link to).
+### Live demo
+
+**<https://visshbala12--minfer-demo.us-east.modal.run>** — Qwen2.5-7B-Instruct served by
+minfer on one Modal L40S that scales to zero. The page streams a chat completion; the same
+URL speaks the OpenAI API:
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="https://visshbala12--minfer-demo.us-east.modal.run/v1", api_key="-")
+stream = client.chat.completions.create(
+    model="Qwen/Qwen2.5-7B-Instruct",
+    messages=[{"role": "user", "content": "What is continuous batching?"}],
+    stream=True,
+)
+for chunk in stream:
+    print(chunk.choices[0].delta.content or "", end="")
+```
+
+**The first request cold-starts the GPU container and takes about 40 s** (measured TTFT
+36.5 s: container boot, 15 GB of bf16 weights loaded from a Modal volume, CUDA-graph
+capture); while warm, TTFT through the endpoint is 0.8–1.1 s at ~45 tok/s, and after 3
+idle minutes the container stops. Weights and FlashInfer/Triton JIT caches persist in the
+volume, so cold starts never re-download or re-compile (the very first boot ever was
+~200 s for exactly those reasons).
+
+The demo is deliberately hard to run up a bill with. A public CPU frontend
+(`deploy/modal_app.py`) serves the page and relays OpenAI calls to the GPU container,
+which has no public URL — crawlers hitting the page can't wake the GPU; only admitted
+generation requests do. The frontend enforces, before the GPU is touched: a global cap of
+200 generation requests per UTC day across all visitors (persisted in a Modal Dict;
+further requests get a friendly 429), 6 requests/min per IP, `max_tokens` clamped to 512,
+32 KB request bodies, a 4,096-token context, and `max_containers=1` on the GPU. Worst case
+— every one of the 200 daily requests arriving to a cold container and paying full boot
+(~60 s), a full 512-token generation (~30 s) and the 180 s idle window — is
+200 × 270 s ≈ **15 GPU-hours/day** (≈ $29 at Modal's ~$1.95/h L40S rate); a day with no
+traffic costs $0. Deploy your own with `modal deploy deploy/modal_app.py`, and smoke-test
+it with `python deploy/check_demo.py <url>`.
 
 ## License
 

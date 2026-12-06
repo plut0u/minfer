@@ -435,7 +435,7 @@ What the sweep shows:
   capacity idle (allocator cache at sizing time, per-bucket logits buffers in the joint
   CUDA graphs); reclaiming most of it cut the 128-session TTFT p50 from 2,757 to 2,038 ms
   (medians of three) with throughput and TTFT p99 unchanged and TPOT p50 up from 46.8 to
-  51.4 ms (more requests decode at once). Retention, which the plan suspected of starving
+  51.4 ms (more requests decode at once). Retention, first suspected of starving
   new requests, was not the cause: nothing is pinned, and once the backlog has built up
   ~1.5% of the pool is evictable.
 
@@ -1093,7 +1093,7 @@ one model on one GPU.
 ## Reproducing
 
 ```bash
-git clone https://github.com/visshbala21/minfer && cd minfer
+git clone https://github.com/plut0u/minfer && cd minfer
 scripts/setup_envs.sh all      # three pinned virtualenvs: minfer, vLLM, SGLang (needs uv)
 make test                      # full test suite (GPU + weights); `make test-cpu` is the CI subset
 make bench                     # every benchmark above, the plots, and the tables in this file

@@ -1,6 +1,6 @@
 # minfer — Design log
 
-This file is the engineering notebook for the build described in [PLAN.md](PLAN.md): every
+This file is the engineering notebook for this build: every
 design decision and its tradeoff, every bug with root cause and fix, and every before/after
 measurement. Entries are append-only and numbered (`D-nnn` decisions, `B-nnn` bugs,
 `M-nnn` measurements) so the README and commit messages can cite them.
@@ -67,7 +67,7 @@ cannot disagree with what was actually installed.
 
 ### Constraints of the build machine
 
-- One H100. Phase 10 follows the plan's single-GPU fallback.
+- One H100. Phase 10 falls back to two-process CPU/gloo verification.
 - No Modal credentials. The Modal apps can be written and linted here but not deployed.
 - "You are the only process allowed to use the GPU": benchmarks and GPU tests are always run
   strictly one at a time; baseline servers are started and torn down per run.
@@ -1800,7 +1800,7 @@ re-measured on the final code in Phase 17 and differs by run-to-run noise: TTFT 
   it, with the *recorded* assistant messages in the history, asking for exactly as many
   tokens as the recorded reply has — byte-identical prompts for every engine. Sessions run
   closed-loop at a fixed concurrency.
-- **Context limit.** Qwen2.5 has 32,768 positions; the plan's 16k–48k-token histories are
+- **Context limit.** Qwen2.5 has 32,768 positions; the target 16k–48k-token histories are
   therefore 16k–32k. A session keeps the calls that fit 32,000 tokens and ends there:
   163 of 300 sessions are cut this way. Real Claude Code sessions are far longer (TraceLab:
   median prefix 126k tokens); this trace is the part of them a 32k-context model can serve.
@@ -2105,7 +2105,7 @@ same traces, fresh server per setting:
   that unification saves is cheaper than what the prefill kernel loses on those rows.
   (Inferred from the load-dependence; the two kernels were not timed side by side on
   one-token spans.)
-- **Off by default, kept as an option**, as the plan's ground rules require for a feature
+- **Off by default, kept as an option**, as this project's ground rules require for a feature
   that underperforms. Closing the gap this way needs a paged attention kernel that is good
   at mixed batches — what vLLM's FlashAttention path is — not a rerouting of rows.
 - Items (b) fusing the KV write into the RoPE kernel and (c) further profiling were not
@@ -2540,7 +2540,7 @@ not run again.
 
 ## Phase 18 — Closing the decode gap; agent job completion time
 
-Phase 18 (PLAN_V2.md) starts on a new pod: the virtualenvs were rebuilt from the pinned
+Phase 18 starts on a new pod: the virtualenvs were rebuilt from the pinned
 lock files (`MINFER_VENV_ROOT=/opt/venvs scripts/setup_envs.sh all`), and the work of the
 previous pod's last session, pushed as branch `wip-16b` ("pod lost mid-run"), was
 reviewed, re-tested and merged (`651f11d`): the CPU suite (246) and the GPU suite (72)
@@ -2970,7 +2970,7 @@ of the *running* requests' contexts (~50 × ~18.7k tokens).
 
 **Hypotheses refuted by these numbers:**
 
-1. *Retention pins paused sessions' KV* (the plan's). Retention ranks, it does not pin
+1. *Retention pins paused sessions' KV* (the starting hypothesis). Retention ranks, it does not pin
    (D-040); once the backlog has built up, evictable KV is ~1.5% of the pool, so there is
    no paused-session KV left to release.
 2. *Admission over-reserves for unfinished prefills* (mine: it sets aside a request's whole
@@ -3074,7 +3074,7 @@ No regression at 64 or 96 sessions (every difference within the runs' min–max)
 TTFT p50 −26% (2.3× vLLM's instead of 3.2×; ranges 1,764–2,252 vs 2,623–3,395 ms, disjoint),
 throughput and TTFT p99 unchanged within noise, TPOT p50 +10%: about four more requests
 run at once (51 vs 48 in the A/B), so each decode step is longer. The JCT benchmark was not
-repeated on the new sizing (the plan asks for the pressure sweep only); its README table is
+repeated on the new sizing (only the pressure sweep was in scope); its README table is
 labelled as earlier.
 
 What is left of the gap to vLLM at 128 sessions: vLLM's KV holds 5% more tokens, its TPOT

@@ -57,7 +57,7 @@ SCALEDOWN_SECONDS = 180  # idle time before the GPU container stops
 LIMIT_MESSAGE = (
     f"The public demo is capped at {DAILY_MAX} requests per day across all visitors, and "
     "today's budget is used up. It resets at midnight UTC. To run minfer yourself, see "
-    "https://github.com/visshbala21/minfer#readme"
+    "https://github.com/plut0u/minfer#readme"
 )
 
 gpu_image = (
@@ -307,7 +307,7 @@ PAGE = (
 <body>
 <h1><code>minfer</code> — live demo</h1>
 <p class="dim">__MODEL__ served by
-<a href="https://github.com/visshbala21/minfer">minfer</a>, an inference engine built from
+<a href="https://github.com/plut0u/minfer">minfer</a>, an inference engine built from
 scratch, on one Modal L40S that scales to zero.
 <b>The first request may take about a minute</b> while a GPU container cold-starts; after
 that, responses start quickly.</p>

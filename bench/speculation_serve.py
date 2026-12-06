@@ -10,7 +10,7 @@ verification pass has room to carry drafted tokens. For each configuration a fre
 * speculation off;
 * prompt lookup with the verification pass replayed from CUDA graphs, for several n-gram
   sizes and draft lengths;
-* the same without verification graphs (the eager verification pass of Phase 7), to
+* the same without verification graphs (the original eager verification pass), to
   separate what the graphs buy from what the drafts buy.
 
 Acceptance rates come from the server's counters. Writes
@@ -51,7 +51,7 @@ CONFIGS: dict[str, tuple[str, list[str]]] = {
         ngram(3, 4, "--draft-min-acceptance", "0"),
     ),
     "ngram_n3_k4_eager": (
-        "prompt lookup, n=3, up to 4 drafted, eager verification (Phase 7)",
+        "prompt lookup, n=3, up to 4 drafted, eager verification (first pass)",
         ngram(3, 4, "--no-verify-graphs"),
     ),
 }

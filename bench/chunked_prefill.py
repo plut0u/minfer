@@ -1,4 +1,4 @@
-"""Chunked prefill on a mixed long/short workload (Phase 3).
+"""Chunked prefill on a mixed long/short workload.
 
     .venv/bin/python -m bench.chunked_prefill
 

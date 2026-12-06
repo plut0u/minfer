@@ -1,4 +1,4 @@
-"""Decode-step time at 7B, one decode-path change at a time, with a breakdown (Phase 16B).
+"""Decode-step time at 7B, one decode-path change at a time, with a breakdown.
 
     .venv/bin/python -m bench.decode_gap
 

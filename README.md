@@ -15,7 +15,7 @@ pure-PyTorch implementation of Qwen2.5 with its own Triton kernels next to Flash
 continuous batching with CUDA-graph execution, and an OpenAI-compatible server; it is not
 a wrapper around another serving engine.
 
-> Phase-by-phase status with each acceptance result: [PROGRESS.md](PROGRESS.md).
+> Milestone-by-milestone status with each acceptance result: [PROGRESS.md](PROGRESS.md).
 > Every design decision, bug, root cause and measurement: [DESIGN.md](DESIGN.md).
 > **Try it:** [live demo](https://visshbala12--minfer-demo.us-east.modal.run) — minfer
 > serving Qwen2.5-7B-Instruct on Modal ([details](#live-demo); the first request
@@ -29,7 +29,7 @@ tail latency of the three engines — TTFT p99 479 ms at 96 sessions vs 1,233 ms
 and 1,210 ms for SGLang, each with its own host-memory KV offloading (medians of three
 runs) — computes 35–42% fewer prefill tokens per call there, and finishes an agent's model
 work 9% sooner than vLLM at 64 sessions (job model time p50 65.1 vs 71.8 s, measured before
-Phase 19). Throughput is
+the final KV-sizing fix). Throughput is
 level (837 vs 821 / 769 tok/s at 96). Past that (128 sessions) vLLM is clearly better: TTFT
 p50 874 ms vs minfer's 2,038 ms and 9% more throughput.** The one technique that decides
 the outcome under memory pressure, for every engine, is a host-memory tier for the KV
@@ -233,7 +233,7 @@ tokens that are actually new).
 
 **Per-token latency is now level with vLLM's below saturation.** At 1–16 req/s minfer's
 TPOT p50 is 0.97–1.00× of vLLM's and 0.92–0.98× of SGLang's; saturated throughput is
-0.99× of either. Until Phase 18 it was 1.06–1.14× of vLLM (0.91× saturated): a decode step
+0.99× of either. Until the decode-path rework it was 1.06–1.14× of vLLM (0.91× saturated): a decode step
 ended by reading its tokens back before the next could be planned, and a step with prefill
 work made two passes over the weights. Two changes closed it, each measured on its own
 ([decode gap](#closing-the-decode-gap)): decode steps launched before the previous step's
@@ -430,7 +430,7 @@ What the sweep shows:
   expected return). In medians of three runs it delivers 1.01× / 1.02× / 0.92× of vLLM's
   throughput at 64 / 96 / 128 sessions, with a much lower TTFT p99 at 96 (479 vs 1,233 ms).
   At 128 sessions its TTFT p50 is 2.3× vLLM's: requests queue for KV memory that running
-  requests hold, and vLLM's KV cache holds 5% more tokens (1.11M vs 1.05M). Phase 19
+  requests hold, and vLLM's KV cache holds 5% more tokens (1.11M vs 1.05M). The overload diagnosis
   (DESIGN.md M-037, D-046) found that minfer had been leaving about 13% of its possible KV
   capacity idle (allocator cache at sizing time, per-bucket logits buffers in the joint
   CUDA graphs); reclaiming most of it cut the 128-session TTFT p50 from 2,757 to 2,038 ms
@@ -473,8 +473,8 @@ at concurrency `C` the `C` sessions that start the load are not measured, the ne
 Median of 3 runs (min–max in parentheses); every run a fresh server. Real coding-agent trace, Qwen2.5-7B-Instruct, one H100, 96 GB host tier per engine. JCT: first call of a session sent → its last call completed, tool-call pauses included; model time: JCT minus the pauses (the part an engine can change).
 <!-- END jct -->
 
-These JCT runs predate Phase 19's KV sizing (D-046), which gives minfer 9% more KV; they
-were not repeated (Phase 19 re-measured the pressure sweep only).
+These JCT runs predate the final KV sizing (D-046), which gives minfer 9% more KV; they
+were not repeated (only the pressure sweep was re-measured on it).
 
 ![Agent job completion time](bench/plots/jct_7b.png)
 
@@ -664,7 +664,7 @@ What the audit changed:
 
 ### Closing the decode gap
 
-Until Phase 18 minfer was 6–14% behind vLLM per output token at 7B. Profiling both
+For most of the build minfer was 6–14% behind vLLM per output token at 7B. Profiling both
 engines' decode step the same way (`bench/decode_compare.py`, DESIGN.md M-033) showed
 where: on the GPU the two do the same work (cuBLAS GEMMs, FlashInfer's decode kernel), but
 minfer's step ended by reading its tokens back and only then scheduled and planned the
@@ -719,7 +719,7 @@ arrives while a step is in flight waits for it); joint passes win that back.
 ### Where minfer loses to vLLM and SGLang, and why
 
 On the synthetic agent workload below saturation minfer is no longer behind on any
-measured metric at 7B (it was behind on per-token latency until Phase 18). Where it loses:
+measured metric at 7B (it was behind on per-token latency until the decode-path rework). Where it loses:
 
 1. **Per-token latency when saturated.** With 64 sessions running flat out, TPOT p50 is
    22.3 ms against vLLM's 20.0 (1.12×) and SGLang's 21.3, although throughput is level
@@ -736,11 +736,11 @@ measured metric at 7B (it was behind on per-token latency until Phase 18). Where
    against vLLM's 874 ms and its throughput 0.92× of vLLM's, although it computes 30%
    fewer prefill tokens per call. 93% of minfer's TTFT there is waiting for admission
    while the KV pool is full of running requests' contexts; vLLM's pool holds 5% more
-   tokens and its per-token latency at this load is lower (47.5 vs 51.4 ms). Phase 19
-   (DESIGN.md) narrowed the gap from 3.2× to 2.3× by giving minfer the KV memory it had
+   tokens and its per-token latency at this load is lower (47.5 vs 51.4 ms). The final KV-sizing fix
+   (DESIGN.md D-046) narrowed the gap from 3.2× to 2.3× by giving minfer the KV memory it had
    left idle.
 4. **At 1.5B**, the secondary model, per-token latency is still a few percent behind (see
-   its table); the decode-path work of Phase 18 was measured at 7B.
+   its table); the decode-path rework was measured at 7B.
 
 One more caveat: the agent traces use scripted assistant turns so that every engine sees
 identical prompts; a live agent loop re-sends the model's own output, which this benchmark
@@ -952,7 +952,7 @@ agent workload ([`bench/speculation_serve.py`](bench/speculation_serve.py)):
 | prompt lookup, n=3, up to 8 drafted | 5.60 (0.85×) | 6.65 (0.92×) | 8.02 (1.04×) | 371 | 463 | 550 | 52–54% | 26–29% |
 | prompt lookup, n=5, up to 8 drafted | 5.96 (0.90×) | 6.78 (0.94×) | 7.96 (1.04×) | 386 | 478 | 568 | 56–57% | 22–25% |
 | prompt lookup, n=3, up to 4 drafted, never paused | 5.66 (0.86×) | 6.76 (0.94×) | 8.11 (1.06×) | 390 | 471 | 590 | 61–64% | 25–29% |
-| prompt lookup, n=3, up to 4 drafted, eager verification (Phase 7) | 6.34 (0.96×) | 8.02 (1.11×) | 11.14 (1.45×) | 420 | 608 | 755 | 61–64% | 24–28% |
+| prompt lookup, n=3, up to 4 drafted, eager verification (first pass) | 6.34 (0.96×) | 8.02 (1.11×) | 11.14 (1.45×) | 420 | 608 | 755 | 61–64% | 24–28% |
 <!-- END speculation-serve -->
 
 With prompt lookup (n=3, up to 8 drafted tokens) the median time per output token is 15%
@@ -1081,7 +1081,7 @@ one model on one GPU.
   throughput 0.99×): steps that carry prefill work are synchronous, and joint passes with
   more than 1,024 prefill tokens run eagerly. Below saturation the decode gap is closed
   (0.97–1.00× of vLLM per token at 1–16 req/s).
-- **Not every table is on the Phase 19 KV sizing.** Phase 19 changed how the KV cache is
+- **Not every table is on the final KV sizing.** The overload work changed how the KV cache is
   sized (9% more KV at 7B, D-046) and re-measured only minfer's full-stack rows of the
   pressure sweep. The synthetic-workload matrix, ShareGPT, ablations, JCT and composition
   tables were measured before it; runs within GPU capacity should not change, runs at
@@ -1106,14 +1106,14 @@ suite running next to it visibly corrupted a baseline's numbers once; DESIGN.md 
 Individual pieces: `make bench-micro` (engine-level, 1.5B), `make bench-agent` (the
 three-engine matrix at 7B and 1.5B), `make bench-ablations`, `make bench-audit`,
 `make bench-real` (real traces: pressure sweep, host tier, reuse quality, speculation,
-composition), `make plots`. Every results file written since the 7B phase records the
+composition), `make plots`. Every results file written since the 7B scale-up records the
 commit it was measured at. To run it on
 a fresh H100 without a local GPU: `modal run bench/modal_bench.py` (written but not
 executed from the development machine, which has no Modal credentials).
 
 ### Reproduction check
 
-This check was made at the end of Phase 12, on the 1.5B results as they were then; the
+This check was made before the 7B scale-up, on the 1.5B results as they were then; the
 tables it refers to as "the README run" have since been re-measured.
 
 The commands above were run once more from a fresh `git clone` in a new directory, with an

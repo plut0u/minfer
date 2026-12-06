@@ -10,7 +10,7 @@ that produced it and, where applicable, the committed results file.
 
 ---
 
-## Phase 0 — Environment
+## Environment
 
 ### D-001 Dependency versions: match the baselines' torch and FlashInfer
 
@@ -67,14 +67,14 @@ cannot disagree with what was actually installed.
 
 ### Constraints of the build machine
 
-- One H100. Phase 10 falls back to two-process CPU/gloo verification.
+- One H100. Tensor parallelism falls back to two-process CPU/gloo verification.
 - No Modal credentials. The Modal apps can be written and linted here but not deployed.
 - "You are the only process allowed to use the GPU": benchmarks and GPU tests are always run
   strictly one at a time; baseline servers are started and torn down per run.
 
 ---
 
-## Phase 1 — Model
+## Model
 
 ### D-005 One forward pass; attention sits behind a seam
 
@@ -110,7 +110,7 @@ common case (M-001) instead of merely close.
 - **Why accept it.** CPU tables are device-independent (the CPU reference tests and, later,
   every tensor-parallel rank see identical coefficients), and it is the construction vLLM
   uses for its `cos_sin_cache`, which is the engine minfer has to match token-for-token in
-  Phase 2. At fp32 the one-ulp difference is far inside the 1e-3 budget.
+  the engine bring-up. At fp32 the one-ulp difference is far inside the 1e-3 budget.
 
 ### D-008 Weights load straight onto the device
 
@@ -184,12 +184,12 @@ JSON with unicode), every position compared. "fp32 ref" is transformers in float
   by at most 0.87 logits while each differs from fp32 by up to 3.05. (3) The dense SDPA path
   is the test oracle only; the engine's attention runs through FlashInfer.
 - **Consequences adopted.** bf16 tests compare against the fp32 reference with aggregate
-  metrics rather than against another bf16 run elementwise; later phases compare paged
+  metrics rather than against another bf16 run elementwise; later work compares paged
   attention against the dense oracle in fp32 wherever a tight tolerance is wanted.
 
 ---
 
-## Phase 2 — Paged KV cache + continuous batching
+## Paged KV cache + continuous batching
 
 ### D-009 Block manager: integers only, reference counted, block 0 reserved
 
@@ -198,7 +198,7 @@ JSON with unicode), every position compared. "fp32 ref" is transformers in float
   unit-testable on the CPU and its invariants (a block is free iff its count is zero; every
   table entry is backed by a reference) are asserted by `check_invariants` under a
   4,000-operation randomized test.
-- Blocks are reference counted from the start, although nothing shares them until Phase 4:
+- Blocks are reference counted from the start, although nothing shares them until the prefix cache:
   `adopt()` lets a new sequence begin its table with another owner's blocks, and
   `replace_block()` exists for copy-on-write of a partially filled shared block. Designing the
   sharing in now avoids retrofitting ownership rules into the scheduler later.
@@ -218,14 +218,14 @@ JSON with unicode), every position compared. "fp32 ref" is transformers in float
 - A token's **slot** is `block · 2·block_size + offset`, the row of its key in the layer's
   flattened view; its value is `block_size` rows later. A KV write is therefore two
   `index_copy_` calls whose index tensor has shape `[n_tokens]` and nothing else — no
-  per-sequence structure, which is the property CUDA-graph capture will need in Phase 3.
+  per-sequence structure, which is the property CUDA-graph capture will later need.
 - The store is zero-initialized so padded rows that read block 0 see finite values.
 
 ### D-011 One batch shape for prefill, verification and decode
 
 - `PagedBatch` describes a pass as, per sequence, a run of new tokens at positions
   `[start, start+len)` with everything before `start` already cached. A prefill chunk, a
-  single decode token and (Phase 7) a run of speculative tokens are the same shape, so there
+  single decode token and (later) a run of speculative tokens are the same shape, so there
   is one builder (`build_paged_batch`, vectorized in numpy) and one model entry point.
 - Per-token tensors (ids, positions, slots) go to the device; the CSR page table
   (`kv_indptr`, `kv_indices`, `kv_last_page_len`) and `qo_indptr` stay on the CPU.
@@ -253,9 +253,9 @@ JSON with unicode), every position compared. "fp32 ref" is transformers in float
   sequence, `BatchDecodeWithPagedKVCacheWrapper`), SGLang-style, instead of one mixed ragged
   batch, vLLM-style.
 - **Why.** The decode pass has a shape that depends only on the batch size, which is what a
-  CUDA graph can capture per bucket (Phase 3); prefill stays eager with dynamic shapes.
+  CUDA graph can capture per bucket; prefill stays eager with dynamic shapes.
 - **Cost.** Two forward passes in steps that have both kinds of work, so the weights are
-  read twice. Accepted for now; revisited with measurements in Phase 3/11.
+  read twice. Accepted for now; revisited with measurements once CUDA graphs land, and again when profiling.
 - Both wrappers share one 256 MB workspace and are planned once per pass (the page tables
   are identical for every layer). RoPE is applied by the model (`pos_encoding_mode="NONE"`),
   so the kernels see already-rotated q/k and the cache stores rotated keys.
@@ -264,7 +264,7 @@ JSON with unicode), every position compared. "fp32 ref" is transformers in float
 
 An unfinished sequence always has ≥ 1 token whose KV is not cached (`Sequence.num_pending`);
 running the model over all pending tokens yields the logits for the next one. First
-prefill, a prefill chunk, a decode step, recompute after preemption and (Phase 4) a
+prefill, a prefill chunk, a decode step, recompute after preemption and (later) a
 prefix-cache hit are the same operation with a different pending count. The engine has
 exactly two execution paths — "span of n tokens" and "one token" — and no per-case state
 machine. A one-token prompt simply starts in the decode path.
@@ -284,7 +284,7 @@ block-accounting invariants checked every step).
   `pool − watermark` would wait forever.
 - **Token budget.** `max_batched_tokens` bounds decode + prefill tokens per step; a prompt
   larger than what is left is prefilled across steps. This is already chunked prefill in
-  mechanism; Phase 3 adds the policy knob and measures it.
+  mechanism; the chunked-prefill work adds the policy knob and measures it.
 - **Preemption by recompute.** Blocks for the whole step are allocated before the forward
   pass. Sequences are visited oldest first; when one cannot get a block, the *youngest*
   running sequence loses its KV and goes to the *front* of the waiting queue with its
@@ -314,7 +314,7 @@ free *after* the weights are loaded, divided by `kv_bytes_per_block`. The remain
 covers activations, the FlashInfer workspace and, later, CUDA-graph pools. Tests and
 equivalence runs pass an explicit `num_blocks` so their memory use is fixed.
 
-### M-002 Greedy equivalence with vLLM (Phase 2 acceptance)
+### M-002 Greedy equivalence with vLLM (acceptance)
 
 Scripts: `bench/vllm_greedy_fixture.py` (run in `.venv-vllm`; vLLM 0.34.0, bf16, FLASH_ATTN
 backend, explicit greedy sampling parameters, prompts passed as token ids) →
@@ -368,7 +368,7 @@ backend, explicit greedy sampling parameters, prompts passed as token ids) →
   criterion as met through its "document any divergence and its numerical cause" clause,
   and report the raw 8/20 rather than a filtered number.
 
-### M-003 64 concurrent requests (Phase 2 acceptance)
+### M-003 64 concurrent requests (acceptance)
 
 `tests/test_engine_gpu.py`: 64 chat requests submitted at once, mixed greedy and seeded
 temperature/top-k/top-p sampling, 8–96 max tokens. All complete with valid finish reasons
@@ -381,7 +381,7 @@ which the bf16 GPU path cannot promise (M-002).
 
 ---
 
-## Phase 3 — CUDA graphs + chunked prefill
+## CUDA graphs + chunked prefill
 
 ### D-018 Decode passes replay CUDA graphs, one per batch-size bucket
 
@@ -405,7 +405,7 @@ which the bf16 GPU path cannot promise (M-002).
   measured max 0.37): padding changes the row count of every GEMM, and cuBLAS does not
   round identically across shapes — the same effect as M-002, not a property of graphs.
 
-### M-004 Decode-step latency, CUDA graphs on vs off (Phase 3 acceptance)
+### M-004 Decode-step latency, CUDA graphs on vs off (acceptance)
 
 Script: `bench/decode_latency.py` → `bench/results/decode_latency.json`. Wall-clock time of
 `Engine.step()` in steady-state decode (scheduling + batch build + attention plan + forward
@@ -430,7 +430,7 @@ Script: `bench/decode_latency.py` → `bench/results/decode_latency.json`. Wall-
   contexts, where attention over 524k cached tokens dominates.
 - Remaining per-step cost at batch 1 is ~3.7 ms, of which the graph replay itself is the
   GPU part; host-side work (scheduling, numpy batch build, `plan()`, sampling sync) is the
-  rest. Breaking that down is Phase 11.
+  rest. Breaking that down is the profiling round.
 
 ### D-019 Chunked prefill is a per-step prefill token budget
 
@@ -443,7 +443,7 @@ Script: `bench/decode_latency.py` → `bench/results/decode_latency.json`. Wall-
 - The budget is shared FCFS among prefilling sequences, so one long prompt cannot starve
   the prefill of short ones for more than its own chunks.
 
-### M-005 Chunked prefill on a mixed long/short workload (Phase 3 acceptance)
+### M-005 Chunked prefill on a mixed long/short workload (acceptance)
 
 Script: `bench/chunked_prefill.py` → `bench/results/chunked_prefill.json`. Engine-level
 (no HTTP), real-time replay of one seeded trace per setting: Poisson 12.0 req/s, prompt 32-256 tok, output 96-192 tok
@@ -467,7 +467,7 @@ All latencies in ms, measured on the **short** requests unless noted.
 
 - **It bounds stalls.** Per-token p99 latency falls from 50.0 ms to 27.8 ms at chunk 2048
   and 20.0 ms at 1024; the worst stall falls from 148 ms to 32 ms at 2048.
-  This is the "p99 TPOT improvement" the phase asks for, read as time per output token
+  This is the "p99 TPOT improvement" the acceptance test asks for, read as time per output token
   at the token level.
 - **It does not improve the per-request mean TPOT; it makes it worse.** p99 of
   per-request TPOT goes from 10.38 ms (off) to 11.40 (2048) and 16.14 (512). Chunking does not
@@ -483,14 +483,14 @@ All latencies in ms, measured on the **short** requests unless noted.
   and cost steeply.
 - **Open observation.** Isolated ITL maxima of 67–105 ms appear in single settings in two
   runs of this benchmark (chunk 1024 and 256 above) although the chunk bound should prevent
-  them; p99 is unaffected. Not yet explained — to be chased with a profiler in Phase 11.
-- **Follow-up for Phase 11.** The eager prefill pass's fixed cost is the reason chunking is
+  them; p99 is unaffected. Not yet explained — to be chased with a profiler in the profiling round.
+- **Follow-up for the profiling round.** The eager prefill pass's fixed cost is the reason chunking is
   expensive here; removing it (graph capture for bucketed prefill shapes, or fusing the
   decode rows into the prefill pass) would change this table.
 
 ---
 
-## Phase 4 — Radix-tree prefix cache + cache-aware scheduling
+## Radix-tree prefix cache + cache-aware scheduling
 
 ### D-020 Block-aligned radix tree
 
@@ -564,9 +564,9 @@ which is what makes turn *k+1* of a session hit on all of turn *k*.
   request that has waited `starvation_seconds` (default 1 s) — a cold request cannot be
   overtaken indefinitely by a stream of hot ones (`test_starvation_guard_...`).
 - `--no-cache-aware-scheduling` restores plain FCFS. Whether the preference pays off is
-  an empirical question for the agent benchmark (Phase 6) and the ablations (Phase 12).
+  an empirical question for the agent benchmark and the ablations.
 
-### M-006 Prefix cache: correctness and effect (Phase 4 acceptance)
+### M-006 Prefix cache: correctness and effect (acceptance)
 
 **Unit tests** (`tests/test_radix_tree.py`, 22 tests): insert, match, block alignment,
 split (including grandchildren), leaf extension, duplicate merging, catch-up, LRU order,
@@ -611,11 +611,11 @@ identical prompts replayed with the cache off and on.
   is established exactly where arithmetic is deterministic (float32, CPU) and up to bf16
   near-ties on the GPU, with the noise floor measured alongside.
 - **Hit rate is logged**: `PrefixCacheStats` (lookups, hits, hit rate, tokens saved,
-  catch-up tokens, inserted/evicted blocks), exported by the server's `/metrics` in Phase 5.
+  catch-up tokens, inserted/evicted blocks), exported later by the server's `/metrics`.
 
 ---
 
-## Phase 5 — OpenAI-compatible server
+## OpenAI-compatible server
 
 ### D-025 Two processes: HTTP front end and engine
 
@@ -687,9 +687,9 @@ Requests with temperature > 0 go through a full descending sort of 151,936 logit
 (D-016). Measured on the H100 with random logits: 1.2 ms per step at batch 32 and 5.6 ms at
 batch 256, against 0.06 ms for argmax at batch 256. Benchmarks in this repository use greedy decoding
 for all engines, so this is not in their hot path; a top-k pre-filter is the obvious fix
-and is left for Phase 11.
+and is left for the profiling round.
 
-### M-007 `vllm bench serve` against minfer; `openai` client (Phase 5 acceptance)
+### M-007 `vllm bench serve` against minfer; `openai` client (acceptance)
 
 - Script: `bench/serve_compat.sh` → `bench/results/serve_compat/` (vLLM's result JSON plus
   the server's `/metrics` afterwards). vLLM 0.34.0's benchmark client, random dataset,
@@ -701,7 +701,7 @@ and is left for Phase 11.
   | `/v1/chat/completions` | 500 | 0 | 3704 | 33.6 ms | 6.91 ms | 8.43 ms |
 
   This is a compatibility result (the client is load-limited at 30 req/s), not a
-  performance comparison; that is Phase 6.
+  performance comparison; that is the benchmark round.
 - The first chat run failed all 500 requests: the client sends `content` as a list of
   typed parts, which the Qwen chat template does not accept. Fixed by flattening text
   parts (and rejecting non-text ones); covered by `test_chat_accepts_multi_part_text_content`.
@@ -713,7 +713,7 @@ and is left for Phase 11.
 
 ---
 
-## Phase 6 — Agent workload benchmark
+## Agent workload benchmark
 
 ### D-027 The workload: scripted histories, identical prompts for every engine
 
@@ -784,7 +784,7 @@ results, fetched pages). Every request resends everything so far.
 
 ---
 
-## Phase 7 — Speculative decoding
+## Speculative decoding
 
 ### D-029 Verification rides in the prefill pass
 
@@ -831,7 +831,7 @@ results, fetched pages). Every request resends everything so far.
 
 ---
 
-## Phase 10 — Tensor parallelism (implemented; multi-GPU run not possible here)
+## Tensor parallelism (implemented; multi-GPU run not possible here)
 
 ### D-031 Megatron-style shards, driver/worker execution, head-sharded KV
 
@@ -872,7 +872,7 @@ results, fetched pages). Every request resends everything so far.
   two CPU processes on one host say nothing about two H100s. The multi-GPU benchmark is an
   open TODO in PROGRESS.md.
 
-### M-009 Agent workload and ShareGPT: minfer vs vLLM vs SGLang (Phase 6 acceptance)
+### M-009 Agent workload and ShareGPT: minfer vs vLLM vs SGLang (acceptance)
 
 Script: `bench/run_matrix.py` → `bench/results/matrix/{minfer,vllm,sglang}.json` (plus
 vLLM's raw result files for ShareGPT); charts by `bench/plot.py` in `bench/plots/`; the
@@ -881,8 +881,8 @@ Qwen2.5-1.5B-Instruct, bf16, greedy, one H100, one server at a time, all engines
 defaults (D-028). Every run of every engine completed with **0 failed requests**, and all
 three replayed traces with identical SHA-256 per rate.
 
-This is the state of the engine *at the end of Phase 6*, before the profiling and
-optimization phase; the matrix is re-run on the final code in Phase 12.
+This is the state of the engine *before the profiling and optimization work*;
+the matrix is re-run on the final code at the end.
 
 **Agent workload, rates 1–16 req/s (ranges over the five rates):**
 
@@ -925,13 +925,13 @@ optimization phase; the matrix is re-run on the final code in Phase 12.
   launch a fraction of that. Under load the eager prefill pass adds its ~11 ms dispatch
   floor to every step that admits a request, which is what drives TPOT to 19 ms at "max".
 - Both are engineering gaps in the forward pass, not in the design the project is about
-  (the cache, the scheduler); they are the subject of Phase 11.
+  (the cache, the scheduler); they are the subject of the profiling round.
 - SGLang's ShareGPT run at 1 req/s has a TTFT p99 of 245 ms against a p50 of 20 ms:
   with 120 requests that is one or two slow requests, reported as measured.
 - One caveat on the minfer runs: a 28 GB model download (B-004 below) overlapped the end of
   minfer's agent "max" run and the start of its ShareGPT runs. The "max" result matches an
   earlier undisturbed run of the same trace (2,627 vs 2,654 tok/s, TTFT p50 79.0 vs
-  78.8 ms), so it was left in; the whole matrix is re-run in Phase 12 regardless.
+  78.8 ms), so it was left in; the whole matrix is re-run at the end regardless.
 
 ### B-004 A benchmark helper downloaded a 28 GB checkpoint mid-benchmark (process bug)
 
@@ -940,7 +940,7 @@ optimization phase; the matrix is re-run on the final code in Phase 12.
 by fetching only `config.json`. Rule adopted: nothing that touches the network or the disk
 at scale runs while a benchmark holds the GPU.
 
-### M-010 Speculative decoding on the GPU (Phase 7 acceptance)
+### M-010 Speculative decoding on the GPU (acceptance)
 
 Script: `bench/speculation.py` → `bench/results/speculation.json`. Engine-level, greedy,
 requests stop at EOS; agent = 32 sessions closed-loop (356 requests), ShareGPT = 256
@@ -972,7 +972,7 @@ model Qwen2.5-0.5B. "tok/step" is tokens emitted per engine step over all sequen
   gets worse (15 → 22 ms).
 - **Kept, off by default, reported as measured.** The fix is not in the speculation logic
   but in the pass it rides on: a CUDA-graph capture of the verification/prefill pass
-  (Phase 11) changes the denominator. The ablation in Phase 12 re-measures it.
+  (the profiling round) changes the denominator. The final ablations re-measure it.
 
 **Greedy outputs with speculation on vs off.** Exactly identical on the CPU float32 model
 for any draft quality (`tests/test_speculation.py`: scripted drafts that are all right,
@@ -994,7 +994,7 @@ path for other group sizes (`needs_tensor_cores`).
 
 ---
 
-## Phase 8 — Custom Triton paged-attention decode kernel
+## Custom Triton paged-attention decode kernel
 
 ### D-032 Kernel design
 
@@ -1022,7 +1022,7 @@ path for other group sizes (`needs_tensor_cores`).
   itself, at every context length. Capping at 16 brought batch 1 from 0.37× to 1.6× of
   FlashInfer at short contexts.
 
-### M-011 Triton kernel vs FlashInfer (Phase 8 acceptance)
+### M-011 Triton kernel vs FlashInfer (acceptance)
 
 **Numerics** (`bench/triton_kernel.py`, `tests/test_engine_gpu.py`). Random bf16 queries and
 caches with shuffled block tables, 19 (batch, context) points: the largest absolute
@@ -1053,7 +1053,7 @@ serially, while FlashInfer spreads one sequence over more of the GPU). The resul
 also has timings of the kernels called from Python; below ~0.05 ms those measure the
 launchers, not the kernels, and are not used here.
 
-**In the engine** (`bench/decode_latency.py`, same file as M-004, re-run for this phase):
+**In the engine** (`bench/decode_latency.py`, same file as M-004, re-run here):
 whole decode step, p50 ms, CUDA graphs on.
 
 | batch | ctx 256: FlashInfer | Triton | speedup | ctx 2048: FlashInfer | Triton | speedup |
@@ -1076,7 +1076,7 @@ within 3%.)
 
 ---
 
-## Phase 9 — FP8
+## FP8
 
 ### D-033 FP8 linear layers: static weight scale, dynamic activation scale
 
@@ -1122,7 +1122,7 @@ above 1.0 stay bf16. For Qwen2.5-1.5B that is exactly layer 0.
 - **Cost.** One layer of 28 at 2 bytes: a token's KV is 14.5 KB instead of the 14.0 KB of
   an all-FP8 cache (and 28.0 KB in bf16), so capacity grows 1.92× rather than 2×.
 
-### M-012 FP8: accuracy, capacity, speed (Phase 9 acceptance)
+### M-012 FP8: accuracy, capacity, speed (acceptance)
 
 Script: `bench/gsm8k.py` → `bench/results/gsm8k_fp8.json`. First 200 problems of the GSM8K
 test split, zero-shot chat prompt, greedy, max 512 tokens, all 200 submitted at once.
@@ -1158,13 +1158,13 @@ p50 ms at batch 1 / 64 / 256 with 512-token contexts.
 
 ---
 
-## Phase 11 — Profiling + optimization
+## Profiling + optimization
 
 ### M-013 Profile: the decode step is bound by kernel count
 
 Script: `bench/profile_engine.py` (torch.profiler, CPU + CUDA activities) →
 `bench/results/profiles/before/` and `after/`: a Chrome trace per scenario plus
-`summary.json`. "Before" is the engine as benchmarked in Phase 6 (`--no-fused-kernels
+`summary.json`. "Before" is the engine as benchmarked in the first benchmark round (`--no-fused-kernels
 --decode-kernel flashinfer`, no prefill graphs).
 
 - A batch-1 decode step launches **1219 CUDA kernels** and the GPU is busy for 3.63 ms of
@@ -1200,7 +1200,7 @@ Script: `bench/profile_engine.py` (torch.profiler, CPU + CUDA activities) →
 
 ### D-036 Fix 2: Triton decode attention by default
 
-`decode_kernel="auto"` selects the Phase 8 kernel (M-011) unless the KV cache is FP8.
+`decode_kernel="auto"` selects the Triton kernel (M-011) unless the KV cache is FP8.
 
 ### D-037 Fix 3: CUDA graphs for small prefill passes
 
@@ -1218,7 +1218,7 @@ last row of each completing span. 55 graphs, captured in ~2 s at start-up.
 - Speculative verification spans are not captured (they need logits for every row);
   speculation therefore still pays the eager pass (M-010).
 
-### M-014 Before / after (Phase 11 acceptance)
+### M-014 Before / after (acceptance)
 
 **Profile** (`bench/results/profiles/{before,after}/summary.json`):
 
@@ -1232,7 +1232,7 @@ last row of each completing span. 55 graphs, captured in ~2 s at start-up.
 **Decode step, p50 ms** (`bench/decode_latency.py` → `bench/results/decode_latency.json`,
 which now measures the four stages in one run; plot `bench/plots/decode_latency.png`):
 
-| batch | context | eager | + CUDA graphs (Phase 3) | + Triton decode (Phase 8) | + fused kernels (default) | Phase 3 → default |
+| batch | context | eager | + CUDA graphs | + Triton decode | + fused kernels (default) | CUDA graphs → default |
 |---|---|---|---|---|---|---|
 | 1 | 256 | 11.35 | 3.74 | 3.53 | 2.18 | 1.72× |
 | 8 | 256 | 11.42 | 4.21 | 3.96 | 2.33 | 1.81× |
@@ -1243,7 +1243,7 @@ which now measures the four stages in one run; plot `bench/plots/decode_latency.
 | 64 | 2048 | 11.86 | 6.96 | 6.00 | 4.08 | 1.71× |
 | 256 | 2048 | 17.73 | 15.89 | 12.35 | 10.18 | 1.56× |
 
-The default engine's decode step is **1.56–1.85× faster than the Phase 3 engine** at every
+The default engine's decode step is **1.56–1.85× faster than the CUDA-graphs-only engine** at every
 batch size and context measured, and 5.2× faster than eager at batch 1.
 
 **One prefill pass, p50 ms** (`bench/prefill_latency.py` → `bench/results/prefill_latency.json`):
@@ -1260,7 +1260,7 @@ batch size and context measured, and 5.2× faster than eager at batch 1.
 **End to end**, the saturated agent workload driven in-process (64 sessions, the "max"
 trace; development measurement with a scratch script, not a committed result): 2,600 →
 4,300 output tok/s and TTFT p50 28 → 17 ms. The committed end-to-end numbers are the
-Phase 12 re-run of the full matrix.
+final re-run of the full matrix.
 
 **What is left in the step.** After the fixes a saturated step is mostly GPU time (about
 9 of 11.7 s in that run were spent waiting on the device). Remaining known costs, in
@@ -1271,7 +1271,7 @@ and the radix tree.
 
 ---
 
-## Phase 12 — Final re-run, ablations
+## Final re-run at 1.5B, ablations
 
 A note on reading this file: result files under `bench/results/` are regenerated by
 `make bench`, so the numbers quoted in the entries above are the ones measured when each
@@ -1284,7 +1284,7 @@ every number in the README) and what changed.
 `bench/results/matrix/*.json`, same method as M-009, all engines re-measured in one
 `make bench-agent` run; 0 failed requests.
 
-| agent workload, 1–16 req/s | minfer (Phase 6) | minfer (final) | vLLM | SGLang |
+| agent workload, 1–16 req/s | minfer (first round) | minfer (final) | vLLM | SGLang |
 |---|---|---|---|---|
 | TTFT p50 (ms) | 38.5–45.2 | 38.3–41.1 | 59.3–62.9 | 43.7–46.6 |
 | TTFT p99 (ms) | 66.7–82.5 | 68.5–82.3 | 95.4–122.2 | 77.5–114.4 |
@@ -1294,14 +1294,14 @@ every number in the README) and what changed.
 | "max": TTFT p50 / p99 (ms) | 79 / 300 | 83 / 241 | 144 / 570 | 119 / 460 |
 | "max": TPOT p50 (ms) | 18.83 | 10.71 | 7.40 | 8.08 |
 
-(The Phase 6 column is M-009's minfer measurement, kept for comparison. vLLM and SGLang,
+(The first-round column is M-009's minfer measurement, kept for comparison. vLLM and SGLang,
 whose code did not change, moved by a few percent between the two runs at 1–16 req/s and
 by more at saturation — vLLM's "max" TTFT p50 was 109 ms in M-009 and 144 ms here — which
 is the run-to-run noise of this setup and the reason single-digit-percent differences in
 these tables should not be read as rankings.)
 
 - **TTFT: minfer leads at every rate**, median and p99, and at saturation.
-- **TPOT: the 2× gap of Phase 6 is now 1.06–1.24× of vLLM** at 1–16 req/s and
+- **TPOT: the first round's 2× gap is now 1.06–1.24× of vLLM** at 1–16 req/s and
   1.45× at "max". Still behind; the reasons are in M-014's last paragraph.
 - **Saturated throughput: 83% of vLLM's** (was 49%).
 - **ShareGPT** (vLLM's client): TTFT p50 9.9–11.8 ms vs 21.5–29.3 (vLLM) and
@@ -1387,7 +1387,7 @@ Numbers that moved enough to change a statement made earlier in this file:
   the 99th percentile of token gaps: **turning chunking off now gives the best ITL p99**,
   and chunking makes it worse by turning one long stall into many medium ones. What
   chunking still buys is the **worst-case stall** (114 ms unchunked vs 26 ms at 2,048).
-  The Phase 3 acceptance ("p99 TPOT improvement") therefore held for the Phase 3 engine at
+  The chunked-prefill acceptance ("p99 TPOT improvement") therefore held for the CUDA-graphs-only engine at
   the token level (M-005) and does **not** hold for the final engine at either level.
   The default stays at 2,048 as a bound on the worst stall; on the agent workload it is
   neutral (M-016).
@@ -1406,7 +1406,7 @@ Numbers that moved enough to change a statement made earlier in this file:
   error vs float32 0.047. Prefix cache on vs off: 46/64 identical, against a
   re-batching noise floor of 46/64.
 
-### Phase 12 acceptance, honestly
+### Acceptance, honestly
 
 "A fresh clone on a fresh H100 reproduces the headline numbers with `make bench`."
 `make bench` is the command that produced every number in the README, run once end to end
@@ -1452,9 +1452,9 @@ files are in `bench/results/reproduction_rerun/` (profiler traces omitted).
 
 ---
 
-## Phase 13 — Benchmark fairness audit
+## Benchmark fairness audit
 
-The question for this phase: read the benchmarks of Phases 6, 8 and 12 as a reviewer who
+The question for this audit: read the benchmarks above as a reviewer who
 does not believe them. Two comparisons were audited — the three-engine matrix and the
 Triton-vs-FlashInfer microbenchmark — and one of the two did not survive as published.
 
@@ -1508,12 +1508,12 @@ Triton-vs-FlashInfer microbenchmark — and one of the two did not survive as pu
 - **Changes made.** (1) `needs_tensor_cores` now selects the tensor-core path for every
   group size ≥ 4, so minfer's own FlashInfer decode option (`--decode-kernel flashinfer`,
   and the FP8-KV path, which can only use FlashInfer) runs FlashInfer's faster kernel; the
-  "− Triton decode" ablation row is re-measured on that basis in Phase 17. (2) The
+  "− Triton decode" ablation row is re-measured on that basis in the composition study. (2) The
   microbenchmark measures both FlashInfer configurations, takes the faster as the baseline,
   and reports kernel-only and end-to-end numbers separately; the README table and plot show
   all three kernels. (3) The Triton kernel stays the default decode kernel: at the batch
   sizes and contexts of the agent workload it is equal or somewhat faster, never much
-  slower. Whether that default survives at 7B (group size 7) is re-checked in Phase 14.
+  slower. Whether that default survives at 7B (group size 7) is re-checked in the 7B scale-up.
 
 ### D-038 Every setting of the three servers, side by side
 
@@ -1609,20 +1609,20 @@ configuration, the matrix's warm-up, and the matrix's agent traces at 4 req/s, 1
 - **TPOT and throughput are unchanged by the audit for vLLM** (2.4–2.5 ms; minfer
   2.6–3.0 ms) **and worse for minfer relative to tuned SGLang at saturation** (above).
 
-### Phase 13 acceptance
+### Acceptance
 
 Every setting compared is in D-038; every change made is in M-019 (FlashInfer decode
 configuration, microbenchmark method) and M-020 (`TUNED` flags in `bench/servers.py`).
 TTFT, TPOT and throughput on the agent workload are re-measured in M-020. The README's
 Triton claim is replaced, its headline explanation of the TTFT lead is qualified, and its
 tables carry the audit; the full matrix with the tuned baselines is re-run at 7B in
-Phase 14 and at 1.5B in Phase 17.
+the scale-up and at 1.5B in the composition study.
 
 ---
 
 ## Related work (citations verified 2026-11-20)
 
-The revised plan frames minfer as a testbed for measuring how agent-serving techniques
+This project frames minfer as a testbed for measuring how agent-serving techniques
 contribute alone and in combination; **no mechanism below is claimed as new.** Each entry
 was checked against its arXiv or venue page; "abstract only" means the full text was not
 opened, and anything marked *unverified* must not be stated as fact in the README.
@@ -1654,7 +1654,7 @@ before the README makes any claim about the speculation × cache or position-ind
 prefix interactions:** KV-Repurpose (arXiv 2610.13060), AgSpec (2610.01108), Callo
 (2611.18459), SAGA (2605.00528).
 
-**Trace sources (Phase 14B).** TraceLab's release (`v0.0.1`, CC BY 4.0, 357,161 LLM rounds)
+**Trace sources.** TraceLab's release (`v0.0.1`, CC BY 4.0, 357,161 LLM rounds)
 contains timings, token counts and character counts but **no prompt text or token ids**
 (paper §3.3), so real token sequences have to come from elsewhere:
 `nvidia/Open-SWE-Traces` (CC BY 4.0; full messages, tool calls and tool definitions for
@@ -1664,7 +1664,7 @@ structure, and TraceLab supplies tool-call pause durations, sampled per tool nam
 
 ---
 
-## Phase 14 — Qwen2.5-7B-Instruct
+## Scaling to Qwen2.5-7B-Instruct
 
 ### B-006 CPU-heavy work ran next to a benchmark and corrupted a baseline's numbers (process bug)
 
@@ -1690,7 +1690,7 @@ structure, and TraceLab supplies tool-call pause durations, sampled per tool nam
 - **Diagnosis.** `/proc/<pid>/wchan` of both processes read `pipe_write`: the front end was
   blocked writing a command to the engine and the engine was blocked writing results to the
   front end. Neither could reach the read that would have released the other.
-- **Root cause.** Present since Phase 5 (D-025). The event loop wrote commands to the
+- **Root cause.** Present since the server bring-up (D-025). The event loop wrote commands to the
   engine with a blocking `Connection.send`. A pipe holds 64 KB. The engine blocks on its
   results pipe whenever the front end falls behind on reading (ordinary back-pressure, and
   with a thousand streams the front end does fall behind); if the event loop then submits a
@@ -1735,7 +1735,7 @@ structure, and TraceLab supplies tool-call pause durations, sampled per tool nam
   came from code without a known defect (B-006, B-007 twice, B-008). Only the last is
   committed; the earlier result files are kept out of the repository.
 
-### M-022 The three-engine matrix at 7B (Phase 14 acceptance)
+### M-022 The three-engine matrix at 7B (acceptance)
 
 `bench/results/matrix_7b/*.json` (`python -m bench.run_matrix --model 7b`), plots
 `bench/plots/{agent,sharegpt}_vs_rate.png`. Qwen2.5-7B-Instruct, bf16, one H100; baselines
@@ -1755,7 +1755,7 @@ logits match transformers at 7B to 2.3e-4 (`bench/results/model_numerics_7b.json
 | "max": TPOT p50 (ms) | 26.9 | 19.9 | 20.8 |
 
 (These are the rows as first measured, at commit 9b0010f. The committed results file was
-re-measured on the final code in Phase 17 and differs by run-to-run noise: TTFT p50
+re-measured on the final code in the composition study and differs by run-to-run noise: TTFT p50
 49–57 ms, TPOT p50 6.64–9.78 ms, 1,836 tok/s saturated; M-029.)
 
 - **TTFT: minfer leads at the median at every rate and at saturation**, by 22–32 ms over
@@ -1777,7 +1777,7 @@ re-measured on the final code in Phase 17 and differs by run-to-run noise: TTFT 
 
 ---
 
-## Phase 14B — Real traces
+## Real traces
 
 ### D-039 Two datasets, because no public one has both halves
 
@@ -1849,12 +1849,12 @@ Three things this says before any engine runs:
 
 ---
 
-## Phase 15 — Tool-call-aware KV retention and a host-memory tier
+## Tool-call-aware KV retention and a host-memory tier
 
 Neither mechanism is new: KV time-to-live for paused agent sessions is Continuum
 (arXiv 2511.02230), predictive eviction by expected time to next reuse is CacheWise
 (arXiv 2606.16824), and DRAM offload of KV is in LMCache, in vLLM and in SGLang's
-hierarchical cache. What this phase adds is both of them in one engine where each can be
+hierarchical cache. What this work adds is both of them in one engine where each can be
 switched off, measured on the same real trace next to the baselines' own offloading.
 
 ### D-040 Retention is a ranking by expected time to next use, not a pin with a deadline
@@ -1968,7 +1968,7 @@ first token (one request, chunked prefill off).
 - At 57 KB per token a 96 GB host tier holds 1.8 M tokens, 1.9× what the GPU pool holds at
   7B (963k tokens).
 
-### M-024 KV memory pressure on the real trace: three engines, with and without a host tier (Phase 15 acceptance)
+### M-024 KV memory pressure on the real trace: three engines, with and without a host tier (acceptance)
 
 > **Re-measured (M-030).** The minfer rows below were measured with the Triton decode kernel. The committed results file and the README now hold the rows re-measured on the default kernel; M-030 has them. The baselines' rows are these.
 
@@ -2066,7 +2066,7 @@ M-022. On this trace *every* step has prefill work (a call appends ~950 tokens),
 pays its two passes per step all the time: TPOT is 1.56× vLLM's at 64 sessions, where
 both engines are at the hit-rate ceiling and KV management plays no part.
 
-**Phase 15 acceptance, honestly.** Plots and results are committed for all three engines
+**Acceptance, honestly.** Plots and results are committed for all three engines
 and the three minfer variants; policy and tradeoffs are D-040 and D-041. The headline the
 plan hoped for — tool-call-aware retention beating recency under pressure — is true and
 small (finding 3). The technique that matters is the host tier, the baselines have it
@@ -2074,7 +2074,7 @@ too, and with it they are faster than minfer end to end (finding 5).
 
 ---
 
-## Phase 16B — Close the decode gap (optional; one item attempted)
+## Closing the decode gap, first attempt (optional; one item attempted)
 
 ### M-025 Unified prefill+decode passes: better at low load, worse at saturation
 
@@ -2109,12 +2109,12 @@ same traces, fresh server per setting:
   that underperforms. Closing the gap this way needs a paged attention kernel that is good
   at mixed batches — what vLLM's FlashAttention path is — not a rerouting of rows.
 - Items (b) fusing the KV write into the RoPE kernel and (c) further profiling were not
-  attempted: the phase is optional in the revised plan and its first item gave a negative
+  attempted: this was optional work and its first item gave a negative
   result. The decode gap of M-022 stands.
 
 ---
 
-## Phase 15C — Position-independent KV reuse
+## Position-independent KV reuse
 
 The mechanism is CacheBlend's and EPIC's (reuse KV of identical content at another
 position, recompute a small part), with MiniPIC's observation that RoPE makes the
@@ -2148,7 +2148,7 @@ positional part of a key a rotation; nothing here is new.
 - **Reused KV is published** to the prefix cache like any other, so later turns of the
   session hit on it — and inherit its approximation.
 
-### M-026 Quality and savings on real trajectories (Phase 15C acceptance)
+### M-026 Quality and savings on real trajectories (acceptance)
 
 Script: `bench/pic_quality.py` → `bench/results/pic_quality_7b.json`. Qwen2.5-7B, the real
 trace. Sixteen sessions' first calls fill the cache; then the first call of each of 48
@@ -2190,11 +2190,11 @@ are compared with the exact prefill's at 4,679 positions.
 
 ---
 
-## Phase 16 — Making speculative decoding pay off
+## Making speculative decoding pay off
 
 ### D-043 Verification in a CUDA graph; one pass per speculative step; per-request pausing
 
-- **Why Phase 7's speculation lost** (M-010): a verification span needs the prediction of
+- **Why the first speculation pass lost** (M-010): a verification span needs the prediction of
   every row, which the captured prefill graphs (one row per span) did not give, so it ran
   in the eager prefill pass — and the sequences without a draft took a second, decode pass.
 - **`VerifyGraphs`** (`minfer/attention/prefill_graphs.py`) captures the pass at shapes
@@ -2213,7 +2213,7 @@ are compared with the exact prefill's at 4,679 positions.
   for scripted drafts of any quality and with pausing (`tests/test_speculation.py`, 35
   tests); on the GPU the bf16 near-tie caveat of M-010 applies as before.
 
-### M-027 Speculation through the server at 7B (Phase 16 acceptance)
+### M-027 Speculation through the server at 7B (acceptance)
 
 > **Re-measured (M-030).** The table below is with the Triton decode kernel; the committed results file now holds the re-measurement on the default kernel, which M-030 tabulates. The conclusions are unchanged.
 
@@ -2229,14 +2229,14 @@ Script: `bench/speculation_serve.py` → `bench/results/speculation_serve_7b.jso
 | **n=3, ≤ 8 drafted** | **5.71 / 6.71 / 7.93** | **0.86× / 0.92× / 1.01×** | 8.6 / 12.7 / 16.2 | 384 / 463 / 570 | 52–54% | 26–29% |
 | n=5, ≤ 8 drafted | 5.96 / 6.77 / 8.09 | 0.90× / 0.93× / 1.03× | 8.6 / 13.0 / 15.7 | 386 / 457 / 587 | 55–58% | 22–25% |
 | n=3, ≤ 4, never paused | 5.59 / 6.72 / 8.27 | 0.84× / 0.93× / 1.05× | 8.8 / 12.9 / 16.9 | 389 / 474 / 594 | 61–63% | 25–29% |
-| n=3, ≤ 4, eager verification (Phase 7) | 6.34 / 8.36 / 11.17 | 0.96× / 1.15× / 1.42× | 11.6 / 17.4 / 20.7 | 422 / 619 / 774 | 62–63% | 24–28% |
+| n=3, ≤ 4, eager verification (first pass) | 6.34 / 8.36 / 11.17 | 0.96× / 1.15× / 1.42× | 11.6 / 17.4 / 20.7 | 422 / 619 / 774 | 62–63% | 24–28% |
 
 - **The target is met at low and medium rates, not beyond.** With the best setting (n=3,
   up to 8 drafted tokens) median TPOT is 14% lower than without speculation at 1 req/s and
   8% lower at 4 req/s; at 8 req/s it is level (+1%). End-to-end latency of a turn follows:
   −13%, −6%, +5%.
 - **The graph is what made the difference.** The same drafts verified eagerly (last row;
-  Phase 7's design) are 4% faster at 1 req/s and 15% and 42% *slower* at 4 and 8.
+  the first pass's design) are 4% faster at 1 req/s and 15% and 42% *slower* at 4 and 8.
 - **The tail gets worse in every speculative configuration**: TPOT p99 8.6–8.8 ms against
   7.8 at 1 req/s, 13 against 9 at 4, 16–17 against 12 at 8. A request whose drafts are
   rejected pays for verification rows that produced nothing, and a verification pass with
@@ -2256,7 +2256,7 @@ Script: `bench/speculation_serve.py` → `bench/results/speculation_serve_7b.jso
 
 ---
 
-## Phase 17 — Composition study
+## Composition study
 
 ### M-028 Five techniques, every valid combination, on the real trace under memory pressure
 
@@ -2350,7 +2350,7 @@ session), `reuse` (position-independent reuse at 15% recomputation; needs prefix
 
 ### M-029 Final re-measurement, and the Triton decode kernel loses its place as the default
 
-**Final reruns on the final code** (Phase 17): the three-engine matrix at 1.5B with the
+**Final reruns on the final code**: the three-engine matrix at 1.5B with the
 baselines' audit-selected flags; minfer's rows at 7B; the 1.5B ablations; the 1.5B
 micro-benchmarks (`make bench-micro`). The first pass of these reruns exposed the next
 finding, after which everything labelled "default" was measured once more.
@@ -2407,11 +2407,11 @@ there. With host tiers on the real trace, minfer is at 0.94× / 0.94× / 0.89× 
 throughput at 64 / 96 / 128 sessions and level with SGLang at 96 and 128, while computing
 30–39% fewer prefill tokens per call than either past capacity.
 
-**Phase 17 acceptance.** Every number in the README is generated from a committed results
+**Acceptance.** Every number in the README is generated from a committed results
 file by `bench/readme_tables.py` (`--check` runs in CI), or quoted from one in prose that
 was re-checked against the final files. Not re-measured at the end, and so older than the
-final commit: the fairness audit (Phase 13 code, 1.5B), the Phase 12 reproduction check,
-and the Triton-kernel-era benchmarks listed above; each results file since Phase 14
+final commit: the fairness audit (1.5B), the 1.5B reproduction check,
+and the Triton-kernel-era benchmarks listed above; each results file since the 7B scale-up
 records its commit.
 
 ### M-030 The Triton-era benchmarks, re-measured on the default decode kernel
@@ -2530,24 +2530,24 @@ graph verification is what makes it pay, pausing makes no difference.
 Same shape as M-025: TPOT −2 to −3% and TTFT p50 −7 to −10 ms below saturation, saturated
 throughput −28% (was −23% against the slower Triton split path). Off by default.
 
-**What is still older than the final code:** the fairness audit (Phase 13 code, 1.5B),
-the Phase 12 reproduction check, the baselines' rows of the pressure sweep (measured
+**What is still older than the final code:** the fairness audit (1.5B),
+the 1.5B reproduction check, the baselines' rows of the pressure sweep (measured
 2026-11-21, before this rerun; the baselines' software is unchanged), and the
 position-independent-reuse quality study and the host-tier cost measurement, which were
 not run again.
 
 ---
 
-## Phase 18 — Closing the decode gap; agent job completion time
+## Closing the decode gap; agent job completion time
 
-Phase 18 starts on a new pod: the virtualenvs were rebuilt from the pinned
+The decode-path rework starts on a new pod: the virtualenvs were rebuilt from the pinned
 lock files (`MINFER_VENV_ROOT=/opt/venvs scripts/setup_envs.sh all`), and the work of the
 previous pod's last session, pushed as branch `wip-16b` ("pod lost mid-run"), was
 reviewed, re-tested and merged (`651f11d`): the CPU suite (246) and the GPU suite (72)
 pass on the merge. The branch held two things not yet written up here: the fused KV write
 (already on `main` as `810c49a`, measured on the branch) and the joint pass (M-032).
 
-### M-031 The RoPE kernel writes keys and values into the KV cache (Phase 16B item b)
+### M-031 The RoPE kernel writes keys and values into the KV cache (decode-gap item b)
 
 Before: per layer, the fused RoPE kernel returned rotated queries and keys, and the KV
 write was two `index_copy_` kernels (keys, values) plus an index computation.
@@ -2712,7 +2712,7 @@ This is the pure decode loop. On a server the agent workload interleaves arrival
 prefill chunks with decoding; those steps stay synchronous, and the step that holds a
 prefill chunk still makes two passes over the weights unless joint passes are on (M-034).
 
-### M-034 Async decode and joint passes through the server, against vLLM (Phase 18 item 2)
+### M-034 Async decode and joint passes through the server, against vLLM (decode-path item 2)
 
 `bench/unified_batches.py --experiment decode_path --rates 1 2 4 8 16 max` →
 `bench/results/decode_path_7b.json`: the matrix's agent traces at 7B (same seeds as
@@ -2780,7 +2780,7 @@ in the middle of a capture, triggered by an allocation of Python objects. Freein
 engine frees its CUDA graphs and pinned buffers, and neither is allowed while a stream
 is capturing in global mode. PyTorch 2.x no longer runs `gc.collect()` on entering a
 capture (only with `torch.compiler.config.force_cudagraph_gc`). It was there before
-this phase too; more graphs per engine (the joint set) and pinned staging buffers made it
+this work too; more graphs per engine (the joint set) and pinned staging buffers made it
 likely. Fix: every graph set captures inside `garbage_collection_paused()` — a full
 collection first, then the collector off until capture ends. A server holds one engine
 and never hit it; the fix is for any process that builds more than one.
@@ -2789,7 +2789,7 @@ Also from making joint passes the default: the tensor-parallel driver's attentio
 backend had no `joint` method (4 tests failed); it now broadcasts joint passes with their
 prefill/decode split to the workers like any other pass.
 
-### M-035 The 7B matrix on the Phase 18 defaults, all three engines measured again
+### M-035 The 7B matrix on the new decode-path defaults, all three engines measured again
 
 `bench/run_matrix.py --model 7b` on this pod's H100 (the previous matrix was measured on
 the lost pod's), minfer at `16e5af3`, baselines with the audit-selected flags, 0 failed
@@ -2809,13 +2809,13 @@ ShareGPT (`vllm bench serve`): TPOT p50 lowest of the three at every rate (5.97�
 against 6.08–6.86 and 6.18–7.74); with 1,000 requests at once 14.0k tok/s against 15.5k
 and 11.9k (was 12.2k against 14.7k / 14.0k on the old defaults).
 
-**Phase 18 item 2, acceptance: TPOT p50 within 5% of vLLM at 1–16 req/s — met, 0.97–1.00×
+**Decode-path item 2, acceptance: TPOT p50 within 5% of vLLM at 1–16 req/s — met, 0.97–1.00×
 in the matrix and 0.97–0.99× in the A/B of M-034 against these vLLM rows.** Saturated,
 minfer is level on throughput and 12% behind on TPOT (M-034's last point).
 
 ### B-012 Joint graphs took 2.7 GB outside the KV pool; a host-tier restore ran out of memory (fixed)
 
-The first repetition of the pressure sweep on the Phase 18 defaults failed 277 of 1,001
+The first repetition of the pressure sweep on the new defaults failed 277 of 1,001
 requests in one run (full stack, 128 sessions): the engine process died on
 `torch.OutOfMemoryError` with 22 MB free, allocating the 58 MB device staging tensor of a
 host-tier restore. The KV pool is sized at start-up to 90% of the memory free after the
@@ -2879,7 +2879,7 @@ repetition of the pressure sweep and of JCT are measured again on the fixed code
 other minfer configurations have no host tier and are unaffected); the earlier rows stay
 in the history (`af44a33`, `27161ab`, `aa7a503`, `d565c91`, `a3ddbfe`, `ab55d7c`).
 
-### M-036 Pressure sweep and JCT, three repetitions each: the medians (Phase 18 items 3–5)
+### M-036 Pressure sweep and JCT, three repetitions each: the medians (decode-path items 3–5)
 
 Files: `bench/results/pressure_7b_r{1,2,3}.json` and `jct_7b_r{1,2,3}.json`, one per
 repetition, every run a fresh server; `bench/medians.py` combines them into
@@ -2905,14 +2905,14 @@ Full stack vs the baselines with their host tiers, medians (min–max in the REA
 JCT model time per session p50 (JCT minus tool pauses): 47.4 / 65.1 / 389.3 s for minfer at
 16 / 64 / 128 sessions, vLLM 50.7 / 71.8 / 329.9 s, SGLang 50.0 / 86.2 / 461.2 s.
 
-What changed against the single runs written up in M-030: minfer's Phase 18 decode path
+What changed against the single runs written up in M-030: minfer's reworked decode path
 (async decode and joint passes, M-034) moved its TPOT p50 at 64 sessions from 19.5 to
 15.3 ms, and with it throughput from 0.96× to 1.01× of vLLM. The headline (README) is now
 the strongest median result that is a genuine win, with its conditions: at 64–96 sessions
 minfer's TTFT p99 is lowest (2.5× lower than either baseline at 96, ranges disjoint), it
 computes the fewest prefill tokens, and agent model time is 9% shorter than vLLM's at 64
 (ranges disjoint). At 128 sessions vLLM wins on TTFT p50 (3.2×), throughput (1.08×) and
-JCT (11% shorter): the subject of Phase 19.
+JCT (11% shorter): the subject of the overload work.
 
 Repeatability: at 64 and 96 sessions minfer's runs agree within 3% on throughput and 12% on
 TTFT p99. At 128 they spread more (throughput 690–732 tok/s, TTFT p50 2.6–3.4 s, JCT model
@@ -2930,7 +2930,7 @@ the test ended, so the 64-session row of r1 was kept (its KV pool and results ma
 r3), but it broke the rule that nothing else uses the GPU during a benchmark; GPU tests now
 run only between benchmarks, and the selection is by marker (`-m "not gpu"`).
 
-## Phase 19 — Overload behavior
+## Overload behavior
 
 The plan's starting point: with the host tier, minfer led vLLM up to 96 sessions but past
 capacity (128 sessions) its TTFT p50 was ~3.2× vLLM's at 0.93× the throughput, although it
@@ -3053,12 +3053,12 @@ The change is not specific to agent traffic: every configuration on this GPU now
 ~9% more KV. It does not touch retention or admission policy — the measurements gave no
 reason to.
 
-### M-038 Phase 19 acceptance: the host-tier pressure sweep, three repetitions
+### M-038 Acceptance: the host-tier pressure sweep, three repetitions
 
 minfer's full-stack rows of `pressure_7b_r{1,2,3}.json` measured again on the D-046 KV
 sizing (every other row unchanged), 0 failed requests; medians (`pressure_7b.json`):
 
-| sessions | metric | Phase 18 (KV 51.45 GiB) | Phase 19 (KV 56.27 GiB) | vLLM + offloading |
+| sessions | metric | before (KV 51.45 GiB) | after (KV 56.27 GiB) | vLLM + offloading |
 |---|---|---|---|---|
 | 64 | out tok/s | 727 | 726 | 721 |
 | 64 | TTFT p50 / p99 (ms) | 123 / 419 | 122 / 413 | 174 / 453 |
@@ -3081,17 +3081,17 @@ What is left of the gap to vLLM at 128 sessions: vLLM's KV holds 5% more tokens,
 at this load is lower, and it delivers 9% more throughput. Closing more of the capacity
 gap means shrinking the memory minfer keeps outside the pool (graph pools, workspaces,
 2–3 GiB of allocator cache under load) — e.g. `expandable_segments` or a vLLM-style
-profiling pass that sizes the KV cache after graph capture. Not attempted: the Phase 19
-cap was reached with the measured fix in.
+profiling pass that sizes the KV cache after graph capture. Not attempted: out of scope
+once the measured fix was in.
 
 ### B-016 A README edit deleted 520 lines; the check did not notice (fixed)
 
-The Phase 18 write-up replaced a README paragraph by slicing from one anchor string to
+An earlier write-up replaced a README paragraph by slicing from one anchor string to
 the next heading, and the "next" heading it found was 540 lines further down: the
 synthetic-workload comparison, Architecture, the whole real-trace section, Results,
 ShareGPT, the fairness audit and the decode-gap section were deleted in `a4e6596` and
 pushed. `readme_tables --check` passed, because it compares only the marker sections that
-exist. Found while updating the README for Phase 19; restored from `683322b` with every
+exist. Found while updating the README for the overload work; restored from the last good commit with every
 intended prose change re-applied by exact, unique-match replacements and the full diff
 against the pre-truncation file reviewed. The check now also fails if a marker section
 the generator knows is missing from the README: on the truncated file it names 14. On

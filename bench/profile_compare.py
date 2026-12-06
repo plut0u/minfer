@@ -1,4 +1,4 @@
-"""Kernel-level profile of steady-state decode at 7B, minfer next to vLLM (Phase 18).
+"""Kernel-level profile of steady-state decode at 7B, minfer next to vLLM.
 
     .venv/bin/python -m bench.profile_compare --engine minfer --batch 64 --context 4096
     VLLM_ENABLE_V1_MULTIPROCESSING=0 .venv-vllm/bin/python bench/profile_compare.py --engine vllm

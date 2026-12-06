@@ -1,4 +1,4 @@
-"""Generate the vLLM greedy-decoding fixture used by the Phase 2 equivalence test.
+"""Generate the vLLM greedy-decoding fixture used by the greedy-equivalence test.
 
 Run inside the vLLM virtualenv:
 

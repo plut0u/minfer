@@ -1,6 +1,6 @@
 """Speculative decoding in the engine (CPU, tiny float32 model, reference backend).
 
-Acceptance for Phase 7: greedy outputs are identical with speculation on and off. Beyond
+Acceptance: greedy outputs are identical with speculation on and off. Beyond
 that: rejected tokens leave no trace in the KV cache or the prefix cache, stop conditions
 inside an accepted draft are honoured, and speculative *sampling* draws from the target
 model's distribution.

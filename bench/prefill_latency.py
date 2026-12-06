@@ -1,11 +1,11 @@
-"""Prefill-pass latency: eager vs fused vs CUDA graph (Phase 11).
+"""Prefill-pass latency: eager vs fused vs CUDA graph.
 
     .venv/bin/python -m bench.prefill_latency
 
 Times one prefill pass of a single sequence (cold: nothing cached before it) at several
 prompt lengths, end to end — batch layout, attention plan, forward pass, unembedding of the
 last row and the host sync that reads the token — for three engine configurations:
-the Phase 3 engine (eager pass, one kernel per operator), eager with fused kernels, and
+the pre-fusion engine (eager pass, one kernel per operator), eager with fused kernels, and
 fused kernels replayed from a prefill CUDA graph. Writes
 ``bench/results/prefill_latency.json``.
 """

@@ -1,4 +1,4 @@
-"""GSM8K accuracy and capacity/throughput under FP8 (Phase 9).
+"""GSM8K accuracy and capacity/throughput under FP8.
 
     .venv/bin/python -m bench.gsm8k
 

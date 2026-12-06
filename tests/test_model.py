@@ -1,4 +1,4 @@
-"""Phase 1 acceptance: minfer's Qwen2 forward pass matches Hugging Face transformers.
+"""Acceptance: minfer's Qwen2 forward pass matches Hugging Face transformers.
 
 * fp32: logits agree to ``atol=1e-3`` on five diverse prompts (measured: <= 8.1e-5).
 * bf16: there is no meaningful elementwise tolerance, because bf16 itself sits up to ~3

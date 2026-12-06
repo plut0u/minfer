@@ -1,4 +1,4 @@
-"""Profile the engine's decode and prefill passes with torch.profiler (Phase 11).
+"""Profile the engine's decode and prefill passes with torch.profiler.
 
     .venv/bin/python -m bench.profile_engine --tag before
 

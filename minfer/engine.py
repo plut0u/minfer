@@ -68,7 +68,7 @@ class EngineConfig:
             ``num_blocks`` is ``None``. The rest holds CUDA graphs, workspaces,
             activations and host-tier staging; at 7B their measured peak under overload
             is ~5.5 GiB plus ~1.7 GiB outside PyTorch, and 0.875 leaves ~2 GiB beyond
-            that (0.9 left 0.37 GiB; DESIGN.md, Phase 19).
+            that (0.9 left 0.37 GiB; DESIGN.md D-046).
         kv_gb: KV cache size in GiB, instead of ``kv_memory_fraction`` (for experiments
             that give every engine the same KV budget).
         max_num_seqs: Maximum concurrently running sequences.
@@ -317,7 +317,7 @@ class Engine:
                 raise ValueError("num_blocks must be given explicitly off-GPU")
             # Loading and fusing the weights leave ~7 GiB at 7B cached in PyTorch's allocator
             # but unused; the driver counts it as taken. Give it back before measuring, or
-            # the KV cache is sized without it and it sits idle (DESIGN.md, Phase 19).
+            # the KV cache is sized without it and it sits idle (DESIGN.md D-046).
             torch.cuda.empty_cache()
             free_bytes, _ = torch.cuda.mem_get_info(self.device)
             shape = (model.num_kv_heads, mc.head_dim, config.block_size)

@@ -1,4 +1,4 @@
-"""Decode step time of minfer and vLLM at 7B, measured the same way in both (Phase 18).
+"""Decode step time of minfer and vLLM at 7B, measured the same way in both.
 
     .venv/bin/python -m bench.decode_compare --engine minfer
     .venv-vllm/bin/python bench/decode_compare.py --engine vllm

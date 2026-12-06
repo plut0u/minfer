@@ -1,4 +1,4 @@
-"""Speculative decoding: acceptance rate, speed, and output equality (Phase 7).
+"""Speculative decoding: acceptance rate, speed, and output equality.
 
     .venv/bin/python -m bench.speculation
 

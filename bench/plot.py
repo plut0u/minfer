@@ -177,7 +177,7 @@ def plot_agent_hit_rate(matrix: dict[str, dict[str, Any]], suffix: str) -> None:
 
 
 def plot_decode_latency() -> None:
-    """Decode-step latency as optimizations are added (Phases 3, 8, 11)."""
+    """Decode-step latency as optimizations are added."""
     path = RESULTS / "decode_latency.json"
     if not path.exists():
         return
@@ -211,7 +211,7 @@ def plot_decode_latency() -> None:
 
 
 def plot_chunked_prefill() -> None:
-    """Latency of short requests vs prefill chunk size (Phase 3)."""
+    """Latency of short requests vs prefill chunk size."""
     path = RESULTS / "chunked_prefill.json"
     if not path.exists():
         return
@@ -237,7 +237,7 @@ def plot_chunked_prefill() -> None:
 
 
 def plot_triton_kernel() -> None:
-    """Triton vs FlashInfer paged decode attention, per context length (Phase 8)."""
+    """Triton vs FlashInfer paged decode attention, per context length."""
     path = RESULTS / "triton_kernel.json"
     if not path.exists():
         return

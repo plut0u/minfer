@@ -1,4 +1,4 @@
-"""Where a request's latency goes when minfer is past capacity (Phase 19).
+"""Where a request's latency goes when minfer is past capacity.
 
     .venv/bin/python -m bench.overload --variants base --concurrency 96 128
     .venv/bin/python -m bench.overload --variants base adaptive --resume

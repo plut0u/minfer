@@ -318,7 +318,7 @@ def chunked_prefill_table() -> str:
 
 
 def profile_table() -> str:
-    """Kernels per step and GPU time, before and after the Phase 11 optimizations."""
+    """Kernels per step and GPU time, before and after the kernel-count optimizations."""
     before, after = _load("profiles/before/summary.json"), _load("profiles/after/summary.json")
     if not before or not after:
         return MISSING
@@ -962,7 +962,7 @@ def _with_spread(data: dict, config: str) -> dict:
 
 
 def decode_path_table() -> str:
-    """The Phase 18 decode-path changes through the server, against vLLM's matrix rows."""
+    """The decode-path changes through the server, against vLLM's matrix rows."""
     data = _load("decode_path_7b.json")
     vllm = (_matrix(models.PRIMARY).get("vllm") or {}).get("agent")
     if not data or not vllm:

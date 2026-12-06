@@ -150,7 +150,7 @@ class Scheduler:
         self._abandoned: list[RestoreTicket] = []
         self.num_preemptions = 0
         self.num_restores = 0
-        # Why admission last stopped with sequences still waiting (diagnosis, Phase 19).
+        # Why admission last stopped with sequences still waiting (DESIGN.md M-037).
         self.admission_stops = {"slots": 0, "memory": 0, "does_not_fit": 0}
         self.admission_shortfall_blocks = 0
         self.last_promised_blocks = 0  # blocks running prefills still have to allocate

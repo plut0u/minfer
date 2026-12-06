@@ -8,7 +8,7 @@
   sequences are one-token spans.
 * ``decode_kernel``: the Triton paged-decode kernel against FlashInfer's decode kernel
   (tensor-core path).
-* ``decode_path`` (Phase 18): the changes made to close the decode gap to vLLM, one at a
+* ``decode_path``: the changes made to close the decode gap to vLLM, one at a
   time and together — decode steps launched ahead of reading their predecessor's tokens
   (``--async-decode``), and joint passes with a kernel per group (``--unified-batches``).
 

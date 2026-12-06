@@ -138,7 +138,7 @@ class JointGraphs:
         # Every bucket writes its logits into this one buffer (passes run one at a time).
         # A logits tensor per bucket would stay alive in the shared pool after capture,
         # where nothing else can reuse it: 168 buckets of up to 288 rows × the vocabulary
-        # came to 3.7 GiB taken from the KV cache (DESIGN.md, Phase 19).
+        # came to 3.7 GiB taken from the KV cache (DESIGN.md D-046).
         self._logits: Tensor | None = None  # allocated at the first capture, in its dtype
         with garbage_collection_paused():
             self._capture_all()

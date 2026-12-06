@@ -1,6 +1,6 @@
 """The OpenAI-compatible server end to end: a real ``minfer serve`` process on the GPU.
 
-Phase 5 acceptance: the official ``openai`` client works, with and without streaming.
+Acceptance: the official ``openai`` client works, with and without streaming.
 (``vllm bench serve`` against this server is run by ``bench/serve_compat.sh``.)
 """
 

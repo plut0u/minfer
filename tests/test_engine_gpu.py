@@ -1,4 +1,4 @@
-"""Phase 2 acceptance on the GPU: the real model through FlashInfer paged attention.
+"""Acceptance on the GPU: the real model through FlashInfer paged attention.
 
 * 64 concurrent requests complete (with ample memory, and under memory pressure).
 * Greedy outputs are compared token-for-token with vLLM on a 20-prompt fixture
@@ -147,7 +147,7 @@ def test_greedy_matches_vllm_up_to_float32_near_ties(engine, reference, fixture,
     assert any(case["identical"] for case in report)
 
 
-# ------------------------------------------------------------------ Phase 3: CUDA graphs
+# ------------------------------------------------------------------ CUDA graphs
 
 
 def _decode_both_ways(engine: Engine, count: int, steps: int, seed: int):
@@ -234,7 +234,7 @@ def test_batches_beyond_the_largest_graph_fall_back_to_eager(tokenizer):
     check_outputs(small, small.generate(prompts, params), params)
 
 
-# -------------------------------------------------------------- Phase 4: prefix cache
+# -------------------------------------------------------------- prefix cache
 
 
 def test_prefix_cache_on_matches_off_up_to_float32_near_ties(reference, tokenizer):
@@ -270,7 +270,7 @@ def test_prefix_cache_on_matches_off_up_to_float32_near_ties(reference, tokenize
     on_engine.prefix_cache.check_invariants()
 
 
-# ------------------------------------------------------- Phase 7: speculative decoding
+# ------------------------------------------------------- speculative decoding
 
 
 @pytest.mark.parametrize("speculation", ["ngram", "draft"])
@@ -312,7 +312,7 @@ def test_speculation_on_the_real_model(reference, tokenizer, speculation):
     check_outputs(engine, outputs, [params] * len(prompts))
 
 
-# ------------------------------------------------- Phase 8: Triton paged-attention kernel
+# ------------------------------------------------- Triton paged-attention kernel
 
 
 @pytest.mark.parametrize(
@@ -393,7 +393,7 @@ def test_engine_with_triton_decode_kernel(reference, fixture, tokenizer):
         assert torch.equal(eager, graph)
 
 
-# ------------------------------------------------------------------------ Phase 9: FP8
+# ------------------------------------------------------------------------ FP8
 
 
 @pytest.mark.parametrize(
@@ -429,7 +429,7 @@ def test_fp8_engine_tracks_the_float32_model(reference, fixture, tokenizer, over
     check_outputs(engine, engine.generate(prompts, params), params)
 
 
-# ----------------------------------------------------------- Phase 11: fused kernels
+# ----------------------------------------------------------- fused kernels
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16], ids=["fp32", "bf16"])
@@ -552,7 +552,7 @@ def test_fused_kv_write_does_not_change_outputs(tokenizer):
     assert outputs[True] == outputs[False]
 
 
-# ------------------------------------------------------------ Phase 11: prefill graphs
+# ------------------------------------------------------------ prefill graphs
 
 
 def test_prefill_graph_buckets_cover_what_they_claim(engine):

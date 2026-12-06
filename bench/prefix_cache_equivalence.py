@@ -1,4 +1,4 @@
-"""Prefix cache on vs off on the real model: same outputs, less prefill (Phase 4).
+"""Prefix cache on vs off on the real model: same outputs, less prefill.
 
     .venv/bin/python -m bench.prefix_cache_equivalence
 

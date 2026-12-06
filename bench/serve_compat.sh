@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Phase 5 acceptance: run vLLM's own benchmark client (`vllm bench serve`) against a minfer
+# Server acceptance: run vLLM's own benchmark client (`vllm bench serve`) against a minfer
 # server, through both the completions and the chat-completions endpoints.
 #
 #   bench/serve_compat.sh

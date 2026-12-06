@@ -1,4 +1,4 @@
-"""Triton paged-attention decode kernel vs FlashInfer: numerics and speed (Phase 8).
+"""Triton paged-attention decode kernel vs FlashInfer: numerics and speed.
 
     .venv/bin/python -m bench.triton_kernel
 

@@ -1447,7 +1447,7 @@
    }
   },
   "ngram_n3_k4_eager": {
-   "label": "prompt lookup, n=3, up to 4 drafted, eager verification (Phase 7)",
+   "label": "prompt lookup, n=3, up to 4 drafted, eager verification (first pass)",
    "flags": [
     "--speculation",
     "ngram",

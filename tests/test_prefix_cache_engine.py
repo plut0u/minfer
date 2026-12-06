@@ -1,6 +1,6 @@
 """The prefix cache inside the engine (CPU, tiny float32 model, reference backend).
 
-Acceptance for Phase 4: outputs with the cache on are identical to outputs with it off (and
+Acceptance: outputs with the cache on are identical to outputs with it off (and
 to the cache-free oracle), across multi-turn sessions that share prefixes, concurrent
 requests that share prefixes, eviction, and preemption; and the hit rate is reported.
 """

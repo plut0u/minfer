@@ -4,7 +4,7 @@
  "engines": {
   "minfer": {
    "engine": "minfer",
-   "version": "78c3d9b2448eab168592432a34d0be8c3710a7c2 (dirty tree)",
+   "version": "432eb4db5e7ea3d1110f51d471357a24265348d6 (dirty tree)",
    "overrides": {},
    "rows": [
     {
@@ -110,7 +110,7 @@
   },
   "minfer_async": {
    "engine": "minfer",
-   "version": "78c3d9b2448eab168592432a34d0be8c3710a7c2 (dirty tree)",
+   "version": "432eb4db5e7ea3d1110f51d471357a24265348d6 (dirty tree)",
    "overrides": {
     "async_decode": true
    },

@@ -1420,7 +1420,7 @@ pinned by lock files and built by `scripts/setup_envs.sh`.
 Script: `bench/reproduction.py` → `bench/results/reproduction.json`; the rerun's own result
 files are in `bench/results/reproduction_rerun/` (profiler traces omitted).
 
-- **What was done.** `git clone` of commit 5227474 into a new directory; `HOME` pointed at
+- **What was done.** `git clone` of commit 97d0904 into a new directory; `HOME` pointed at
   an empty directory (so no FlashInfer, Triton, vLLM or SGLang JIT caches) and `HF_HOME` at
   an empty directory (weights and datasets downloaded again); `scripts/setup_envs.sh all`
   with the environments built in place (3 min with a warm uv cache); `make test`
@@ -1740,7 +1740,7 @@ structure, and TraceLab supplies tool-call pause durations, sampled per tool nam
 `bench/results/matrix_7b/*.json` (`python -m bench.run_matrix --model 7b`), plots
 `bench/plots/{agent,sharegpt}_vs_rate.png`. Qwen2.5-7B-Instruct, bf16, one H100; baselines
 with the flags of M-020 (vLLM: access log off; SGLang: dynamic batch tokenizer); 0 failed
-requests in every run. minfer's rows are from commit 9b0010f, measured after the
+requests in every run. minfer's rows are from commit ab569f6, measured after the
 baselines' rows in a separate invocation on the same idle machine (B-008). minfer's fp32
 logits match transformers at 7B to 2.3e-4 (`bench/results/model_numerics_7b.json`).
 
@@ -1754,7 +1754,7 @@ logits match transformers at 7B to 2.3e-4 (`bench/results/model_numerics_7b.json
 | "max": TTFT p50 / p99 (ms) | 105 / 299 | 161 / 835 | 146 / 338 |
 | "max": TPOT p50 (ms) | 26.9 | 19.9 | 20.8 |
 
-(These are the rows as first measured, at commit 9b0010f. The committed results file was
+(These are the rows as first measured, at commit ab569f6. The committed results file was
 re-measured on the final code in the composition study and differs by run-to-run noise: TTFT p50
 49–57 ms, TPOT p50 6.64–9.78 ms, 1,836 tok/s saturated; M-029.)
 
@@ -1978,7 +1978,7 @@ closed-loop at 32, 64, 96 and 128 concurrent sessions; a fresh server per run; 3
 load of which the first 120 s (30 s of staggered starts, then warm-up) are not counted; the
 whole GPU for every engine. 0 failed requests in all 24 runs. During the four hours of the
 sweep only documentation and result-rendering code changed in the repository
-(`git diff 558a87f 5848785 -- minfer bench/pressure.py bench/real_traces.py
+(`git diff 79eee37 b7efcf9 -- minfer bench/pressure.py bench/real_traces.py
 bench/servers.py` is empty), which is why the recorded commits differ between rows.
 
 **Capacity.** One session holds 17k tokens of KV at the median call and 26k at its end
@@ -2421,10 +2421,10 @@ become the default: the pressure sweep's minfer rows, the composition study, the
 serve-level speculation benchmark and the unified-pass A/B. Their scripts pinned
 `--decode-kernel triton` to keep the files reproducible. That left the README's headline
 table (default kernel) and its decomposition (Triton kernel) on different engine
-configurations. The pins are removed and all four were run again on commit `560098f`,
+configurations. The pins are removed and all four were run again on commit `c163be6`,
 in one unattended chain with nothing else on the machine: 10 + 14 + 8 + 2 server launches,
 0 failed requests. The results files are replaced (the earlier ones are in git history at
-`4df53e0`); `pressure_7b.json` keeps the baselines' rows from M-024 (`pressure.py
+`5a981c9`); `pressure_7b.json` keeps the baselines' rows from M-024 (`pressure.py
 --resume --remeasure`), and its separate `minfer/session_host_fi` configuration is gone
 because `minfer/session_host` is now that configuration.
 
@@ -2543,9 +2543,9 @@ not run again.
 The decode-path rework starts on a new pod: the virtualenvs were rebuilt from the pinned
 lock files (`MINFER_VENV_ROOT=/opt/venvs scripts/setup_envs.sh all`), and the work of the
 previous pod's last session, pushed as branch `wip-16b` ("pod lost mid-run"), was
-reviewed, re-tested and merged (`651f11d`): the CPU suite (246) and the GPU suite (72)
+reviewed, re-tested and merged (`db43a33`): the CPU suite (246) and the GPU suite (72)
 pass on the merge. The branch held two things not yet written up here: the fused KV write
-(already on `main` as `810c49a`, measured on the branch) and the joint pass (M-032).
+(already on `main` as `7fd5bf6`, measured on the branch) and the joint pass (M-032).
 
 ### M-031 The RoPE kernel writes keys and values into the KV cache (decode-gap item b)
 
@@ -2556,7 +2556,7 @@ kernel itself: three fewer launches per layer, 84 fewer per 7B step. Bit-identic
 separate write (test), and the engine's outputs are unchanged (test). Layers stored in FP8
 keep the separate write (it quantizes). `--[no-]fused-kv-write`, on by default.
 
-`bench/decode_gap.py` → `bench/results/decode_gap_7b.json` (commit `810c49a`, clean tree):
+`bench/decode_gap.py` → `bench/results/decode_gap_7b.json` (commit `7fd5bf6`, clean tree):
 `Engine.step()` of steady-state decode at 7B, 200 steps per point, p50:
 
 | batch × context | separate write (ms) | fused write (ms) | change |
@@ -2684,7 +2684,7 @@ in): vLLM's 16 × 8k point came out at 16.7–27.9 ms across three runs. The sho
 now 32 tokens plus the number of 2,048-token chunks the prompts take, and the three runs
 of every point agree to within 1–4%.
 
-`bench/results/decode_compare_7b.json`, Qwen2.5-7B, median of 3 (minfer at `78c3d9b`; the
+`bench/results/decode_compare_7b.json`, Qwen2.5-7B, median of 3 (minfer at `432eb4d`; the
 working tree differed only in documentation and README-table code):
 
 | batch × context | minfer, synchronous (ms) | minfer, async decode (ms) | vLLM 0.34 (ms) | sync / vLLM | async / vLLM |
@@ -2792,7 +2792,7 @@ prefill/decode split to the workers like any other pass.
 ### M-035 The 7B matrix on the new decode-path defaults, all three engines measured again
 
 `bench/run_matrix.py --model 7b` on this pod's H100 (the previous matrix was measured on
-the lost pod's), minfer at `16e5af3`, baselines with the audit-selected flags, 0 failed
+the lost pod's), minfer at `39ac305`, baselines with the audit-selected flags, 0 failed
 requests anywhere (`bench/results/matrix_7b/`). The baselines reproduce their earlier
 rows (vLLM TPOT p50 6.28–7.78 ms against 6.26–7.88; saturated 2,255 against 2,258 tok/s),
 so the two machines are interchangeable for this workload.
@@ -2855,7 +2855,7 @@ completed 96/96 sessions, so the OOM needs a peak like that to meet an eager pas
 activations; three pressure-sweep repetitions and two JCT repetitions at 128 sessions
 had not hit it.
 
-Fix (`85dfe6c`): the staging memory of copies in flight is capped
+Fix (`f62d9cc`): the staging memory of copies in flight is capped
 (`--host-staging-mb`, default 1,024 MiB). Before a new chunk would pass the cap, the
 oldest copies are waited for and finalized (an offload's staging released, a restore
 scattered into its blocks) in order. Two metrics count it:
@@ -2877,7 +2877,7 @@ so the cost is below this benchmark's noise. Since the cap changes what
 the engine does from 64 sessions up, minfer's full-stack (host-tier) rows of every
 repetition of the pressure sweep and of JCT are measured again on the fixed code (the
 other minfer configurations have no host tier and are unaffected); the earlier rows stay
-in the history (`af44a33`, `27161ab`, `aa7a503`, `d565c91`, `a3ddbfe`, `ab55d7c`).
+in the history (`1eef405`, `a219cc2`, `78dc90e`, `4f9c80f`, `4965cc0`, `4118caa`).
 
 ### M-036 Pressure sweep and JCT, three repetitions each: the medians (decode-path items 3–5)
 
@@ -2885,8 +2885,8 @@ Files: `bench/results/pressure_7b_r{1,2,3}.json` and `jct_7b_r{1,2,3}.json`, one
 repetition, every run a fresh server; `bench/medians.py` combines them into
 `pressure_7b.json` and `jct_7b.json`, from which every README table is generated. Every
 engine was measured three times in each benchmark (baselines once per repetition on
-`af44a33`…`bbe28fe`); minfer's full-stack (host-tier) rows were all measured again on the
-B-013 fix (pressure: `250517b`; JCT r1 and r2: `683322b`; JCT r3: `ac643b6`). 0 failed requests and 0
+`1eef405`…`78dc90e`); minfer's full-stack (host-tier) rows were all measured again on the
+B-013 fix (pressure: `6faed5d`; JCT r1 and r2: `277fd33`; JCT r3: `aaabb9b`). 0 failed requests and 0
 failed sessions in every row used.
 
 Full stack vs the baselines with their host tiers, medians (min–max in the README):
@@ -3089,7 +3089,7 @@ once the measured fix was in.
 An earlier write-up replaced a README paragraph by slicing from one anchor string to
 the next heading, and the "next" heading it found was 540 lines further down: the
 synthetic-workload comparison, Architecture, the whole real-trace section, Results,
-ShareGPT, the fairness audit and the decode-gap section were deleted in `a4e6596` and
+ShareGPT, the fairness audit and the decode-gap section were deleted in `64943ba` and
 pushed. `readme_tables --check` passed, because it compares only the marker sections that
 exist. Found while updating the README for the overload work; restored from the last good commit with every
 intended prose change re-applied by exact, unique-match replacements and the full diff
